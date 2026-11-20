@@ -28,8 +28,8 @@
         "local"
       ],
       "command": [
-        "./geo",
-        "pt",
+        "sh",
+        "algorithms/widget_nesting_2d/gui/python.sh",
         "-m",
         "algorithms.widget_nesting_2d.gui.run",
         "--input",
@@ -180,6 +180,110 @@
           "{algorithms}"
         ]
       }
+    },
+    {
+      "id": "case_comparison",
+      "name": "Update case comparison",
+      "target": "local",
+      "targets": [
+        "local"
+      ],
+      "command": [
+        "sh",
+        "algorithms/widget_nesting_2d/gui/python.sh",
+        "-m",
+        "algorithms.widget_nesting_2d.gui.run",
+        "--case-comparison",
+        "--input",
+        "algorithms/widget_nesting_2d/outputs/joint_rotation_final_comparison/{case}/problem.json",
+        "--output",
+        "algorithms/widget_nesting_2d/outputs/gui_example",
+        "--seed",
+        "42",
+        "--time-limit-seconds",
+        "2",
+        "--algorithms",
+        "{methods}"
+      ],
+      "parameters": [
+        {
+          "id": "case",
+          "type": "select",
+          "label": "Comparison case",
+          "default": "shirts_combo_tight",
+          "choices": [
+            "alphabet_abcd",
+            "alphabet_abcdefghijklmnopqrstuvwxyz",
+            "alphabet_efgh",
+            "alphabet_ijkl",
+            "alphabet_mnop",
+            "alphabet_qrst",
+            "alphabet_uvwxyz",
+            "board_cutout",
+            "complex_dual_board",
+            "concave_interlock",
+            "constrained_single_board",
+            "diverse_1000",
+            "diverse_128",
+            "diverse_256",
+            "diverse_256_dense",
+            "diverse_512",
+            "exact_hole_fill",
+            "free_oblique_bar",
+            "history_gui_constrained",
+            "history_gui_dual",
+            "history_gui_saved",
+            "hole_reuse",
+            "impossible_rotation",
+            "knapsack",
+            "large_alphabet_260",
+            "large_shirts_100",
+            "large_shirts_300",
+            "large_tiles_100",
+            "large_tiles_1000",
+            "large_tiles_500",
+            "multiple_holes",
+            "shirts_combo",
+            "shirts_combo_tight",
+            "simple_mix_1000",
+            "simple_mix_128_dense",
+            "simple_mix_256_dense",
+            "single_widget_fill",
+            "slanted_contact",
+            "source_mix_66",
+            "source_mix_66_dense",
+            "swim_curved_mix",
+            "swim_curved_mix_tight",
+            "trousers_shortage",
+            "trousers_shortage_tight",
+            "unique_1000"
+          ]
+        },
+        {
+          "id": "methods",
+          "label": "Methods",
+          "type": "select",
+          "default": "nfp",
+          "choices": [
+            "nfp",
+            "opennest",
+            "spyrrow",
+            "nfp,opennest",
+            "nfp,spyrrow",
+            "opennest,spyrrow",
+            "nfp,opennest,spyrrow"
+          ]
+        }
+      ],
+      "uniqueOutput": true,
+      "resource": "nesting",
+      "artifacts": [
+        {
+          "label": "Captured input, all algorithm results & provenance",
+          "path": "algorithms/widget_nesting_2d/outputs/gui_example/",
+          "kind": "directory"
+        }
+      ]
     }
   ],
   "artifacts": [
@@ -479,11 +583,23 @@
       "path": "algorithms/widget_nesting_2d/gui/workspace.css",
       "kind": "css",
       "syncOnly": true
+    },
+    {
+      "label": "Case comparison javascript",
+      "path": "algorithms/widget_nesting_2d/gui/cases.js",
+      "kind": "javascript",
+      "syncOnly": true
+    },
+    {
+      "label": "Case comparison css",
+      "path": "algorithms/widget_nesting_2d/gui/cases.css",
+      "kind": "css",
+      "syncOnly": true
     }
   ],
   "workspace": {
     "type": "nesting",
-    "module": "algorithms/widget_nesting_2d/gui/workspace.js",
+    "module": "algorithms/widget_nesting_2d/gui/cases.js",
     "outputRoots": [
       "algorithms/widget_nesting_2d/outputs/benchmark_20260920",
       "algorithms/widget_nesting_2d/outputs/diverse_comparison_10s",
@@ -518,6 +634,8 @@
       "algorithms/widget_nesting_2d/outputs/joint_rotation_v2_history",
       "algorithms/widget_nesting_2d/outputs/joint_rotation_v2_local_2s",
       "algorithms/widget_nesting_2d/outputs/joint_rotation_v2_sdk_2s"
-    ]
+    ],
+    "style": "algorithms/widget_nesting_2d/gui/cases.css",
+    "comparisonRoot": "algorithms/widget_nesting_2d/outputs/joint_rotation_final_comparison"
   }
 }

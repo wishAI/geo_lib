@@ -1,0 +1,139 @@
+/* Keep the case controls and all method scores in the viewport. */
+.app-shell:has(.nc) {height:100dvh;min-height:0;display:flex;flex-direction:column}
+.app-shell:has(.nc)>.topbar {flex:none;min-height:46px;height:48px;padding:0 20px}
+main#app:has(.nc) {min-height:0;flex:1;width:100%;max-width:none;padding:12px 20px 14px}
+#nesting-workspace:has(.nc), .nc {height:100%;min-height:0;max-width:none}
+.nc {--ink:#203d34;--muted:#566c60;--line:#d6ded3;--sheet:#fffefa;color:var(--ink);display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);font-family:inherit}
+.nc h1,.nc h2,.nc h3,.nc p,.nc figure,.nc dl,.nc dd {margin:0}
+.nc-sidebar>header,.nc-case-head,.nc-stock>header,.nc-card>header,.nc-dialog>header,.nc-status {display:flex;align-items:center;gap:10px}
+.nc-case-head,.nc-card>header,.nc-dialog>header {justify-content:space-between}
+.nc button:not(.button),.nc input,.nc select {font:inherit}
+.nc button:not(.button) {border:1px solid var(--line);background:var(--sheet);color:var(--ink);border-radius:6px;min-height:32px;padding:5px 11px;font-size:12px;font-weight:600;cursor:pointer}
+.nc button:not(.button):hover:not(:disabled) {border-color:#699785;background:#edf4ec}
+.nc button:disabled {opacity:.5;cursor:default}
+.nc :focus-visible {outline:2px solid #21806b;outline-offset:1px}
+.nc .nc-primary:not(.button) {background:#205e4d;color:white;border-color:#205e4d;white-space:nowrap}
+.nc .nc-primary:not(.button):hover:not(:disabled) {background:#174838}
+.nc [hidden] {display:none!important}
+.nc-body {min-width:0;display:grid;grid-template-columns:clamp(165px,16vw,245px) minmax(0,1fr);gap:14px;min-height:0}
+.nc-sidebar,.nc-stock,.nc-card {min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--sheet)}
+.nc-sidebar {min-height:0;display:flex;flex-direction:column;padding:12px;gap:10px}
+.nc-sidebar header {justify-content:space-between}
+.nc-sidebar h2,.nc-stock h3 {font-size:15px}
+.nc-sidebar header span,.nc-stock header>span,.nc-pages,.nc-status {color:var(--muted);font-size:12px}
+.nc-sidebar input,.nc-case-head select {width:100%;border:1px solid var(--line);border-radius:5px;padding:7px;background:white;color:var(--ink)}
+.nc-sidebar input {font-size:12px}
+.nc-sidebar nav {flex:1;overflow:auto;min-height:0;scrollbar-width:thin;display:flex;flex-direction:column;gap:2px}
+.nc-sidebar nav button:not(.button) {text-align:left;background:transparent;border:0;font-weight:500;line-height:1.3;overflow-wrap:anywhere;flex:none}
+.nc-sidebar nav button[aria-current=true]:not(.button) {background:#e1eee4;color:#154d3c;box-shadow:inset 3px 0 #288368;font-weight:700}
+.nc-work {grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:10px}
+.nc-case-head h1 {font-size:clamp(16px,1.4vw,21px);letter-spacing:-.035em;line-height:1.15}
+.nc-case-head p {font-size:12px;color:var(--muted);margin-top:3px}
+.nc-case-head select,.nc-method-tabs {display:none}
+.nc-stock {padding:10px 12px}
+.nc-stock header {min-height:24px}
+.nc-pages {display:flex;align-items:center;gap:6px;margin-left:auto}
+.nc-pages button:not(.button) {font-size:18px;line-height:1;min-height:24px;padding:0 9px}
+.nc-widgets {display:grid;grid-template-columns:repeat(var(--columns,1),minmax(0,1fr));gap:5px;margin-top:6px;min-height:45px}
+.nc-widget {display:flex;align-items:center;gap:8px;background:#f2f4ed;border-radius:5px;padding:5px 7px;min-width:0;font-size:12px}
+.nc-widget svg {width:38%;max-width:54px;height:38px;flex:none}
+.nc-widget>div {min-width:0;line-height:1.25}
+.nc-widget span {display:block;overflow-wrap:anywhere;max-height:2.5em;overflow:auto;scrollbar-width:thin}
+.nc-widget b {font-variant-numeric:tabular-nums}
+.nc-methods {min-height:0;min-width:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.nc-card {min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto 48px;overflow:hidden}
+.nc-card>header {justify-content:flex-start;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--line);gap:5px;align-content:center}
+.nc-card h3 {font-size:16px}
+.nc-card[data-engine=nfp]>header {background:#eef5ed}
+.nc-outcome {font-size:11px;line-height:1.3;color:#725025;background:#f2e9d9;padding:2px 6px;border-radius:4px}
+.nc-outcome[data-valid=true] {background:#e4f1e7;color:#28624d}
+.nc-plot {min-height:0;min-width:0;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:4px;padding:10px;background-color:#fafaf5;background-image:radial-gradient(#c8cfc2 .7px,transparent .8px);background-size:12px 12px;font-size:12px;color:var(--muted);text-align:center}
+.nc-plot>p {margin:auto;max-width:30ch;line-height:1.5;overflow:auto;overflow-wrap:anywhere}
+.nc-plot figure {flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto}
+.nc-plot svg {width:100%;height:100%;align-self:center}
+.nc-plot figcaption {font-size:10px;color:var(--muted)}
+.nc-card dl {display:grid;grid-template-columns:1fr 1fr;gap:9px 3px;padding:10px 12px;border-top:1px solid var(--line)}
+.nc-card dt,.nc-card footer {color:var(--muted);font-size:11px}
+.nc-card dd {font-size:15px;font-weight:650;line-height:1.25;font-variant-numeric:tabular-nums}
+.nc-card footer {display:flex;align-items:flex-start;justify-content:center;flex-direction:column;gap:1px;line-height:1.3;padding:4px 12px;border-top:1px solid var(--line);background:#f6f7f1}
+.nc-card code {color:var(--ink);font-size:11px}
+.nc-status:empty,.nc-status:has(span:empty):has(button[hidden]) {display:none}
+.nc-status {min-height:20px;overflow-wrap:anywhere}
+.nc-dialog {width:min(96vw,1600px);height:92dvh;max-height:94dvh;padding:0;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:#f5f3eb}
+.nc-dialog::backdrop {background:#112b2580}
+.nc-dialog[open] {display:grid;grid-template-rows:auto minmax(0,1fr)}
+.nc-dialog>header {padding:8px 14px;border-bottom:1px solid var(--line)}
+.nc-dialog>[data-dialog-body] {overflow:auto;padding:12px}
+@media(max-width:1000px) {
+  .nc-body {grid-template-columns:minmax(0,1fr)}
+  .nc-sidebar,.nc-case-head h1 {display:none}
+  .nc-case-head select {display:block;font-weight:650;width:auto;max-width:100%}
+}
+@media(max-width:640px) {
+  .app-shell:has(.nc)>.topbar {height:auto;padding:4px 8px}
+  main#app:has(.nc) {padding:8px}
+  .nc,.nc-work {gap:6px}
+  .nc-work {grid-template-rows:auto auto auto minmax(0,1fr) auto}
+  .nc-method-tabs {display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
+  .nc-method-tabs button[aria-pressed=true] {background:#deede1;border-color:#619780}
+  .nc-methods {display:flex}
+  .nc-card {flex:1;grid-template-rows:auto minmax(0,1fr) auto auto}
+  .nc-card:not(.nc-shown) {display:none}
+  .nc-card dl {grid-template-columns:repeat(4,1fr);padding:6px 10px}
+  .nc-card footer {min-height:30px;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px}
+  .nc-stock {padding:6px 8px}
+  .nc-stock header {gap:6px}
+  .nc-stock header>span,.nc-case-head p,.nc-pages {font-size:11px}
+  .nc-case-head>div {min-width:0}
+  .nc-card>header {padding:6px 10px}
+}
+@media(max-height:530px) {
+  .app-shell:has(.nc) {height:auto;min-height:100dvh}
+  .nc-methods {min-height:260px}
+  .nc-sidebar nav {max-height:360px}
+}
+
+.nc-case-head>div:first-child,.nc-actions {display:flex;align-items:center;gap:12px;min-width:0}
+.nc-case-head>div:first-child {flex-wrap:wrap;gap:3px 12px}
+.nc-case-head p {margin:0}
+.nc-actions {gap:5px;flex:none}
+.nc-sidebar nav button[data-id] {display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:2px 4px;padding:7px 8px;align-items:center}
+.nc-sidebar [data-id] strong {font-size:12px;line-height:1.25}
+.nc-sidebar [data-id] small {grid-row:2;grid-column:1/-1;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+.nc-mini {grid-area:1/2;display:flex;align-items:center;gap:1px}
+.nc-mini svg {width:12px;height:14px}
+.nc-card header [data-inspect] {margin-left:auto;font-size:11px;min-height:26px;padding:3px 6px}
+.nc-inspector {padding:0;width:min(1000px,94vw);height:min(740px,88dvh);max-width:98vw;max-height:96dvh;min-width:min(310px,95vw);min-height:min(240px,80dvh);resize:both;overflow:auto;border:1px solid #92aa99;border-radius:10px;color:var(--ink);background:var(--sheet);box-shadow:0 12px 65px #16271f55}
+.nc-inspector::backdrop {background:#102a2580}
+.nc-inspector[open] {display:grid;grid-template: auto minmax(0,1fr) / minmax(0,1fr)}
+.nc-inspector>header,.nc-inspect-tools {display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line)}
+.nc-inspector>header {justify-content:space-between;background:#e8f1e8;cursor:move;touch-action:none}
+.nc-inspector [data-inspect-body] {min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.nc-inspect-tools {flex-wrap:wrap;font-size:12px}
+.nc-inspect-tools select {max-width:180px}
+.nc-zoom {display:flex;align-items:center;gap:6px;margin-left:auto}
+.nc-zoom output {min-width:37px;text-align:center}
+.nc-large-plot {min-height:0;display:grid;place-items:center;background:#f3f4ec;padding:10px;color:var(--muted);overflow:auto;overflow-wrap:anywhere}
+.nc-large-plot figure {width:100%;height:100%;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;text-align:center}
+.nc-large-plot svg {width:100%;height:100%;touch-action:none;cursor:grab}
+.nc-large-plot svg:active {cursor:grabbing}
+.nc-large-plot figcaption,.nc-inspector footer {font-size:12px;color:var(--muted)}
+.nc-large-plot .nc-picked {stroke:#b83140;stroke-width:3}
+.nc-inspector footer {padding:6px 12px;border-top:1px solid var(--line)}
+@media(max-width:1000px) {
+  .nc-case-head>div:first-child {flex:1}
+  .nc-case-head select {min-width:0;width:min(100%,285px);text-overflow:ellipsis}
+}
+@media(max-width:640px) {
+  .nc-case-head {flex-wrap:wrap;gap:5px}
+  .nc-case-head>div:first-child {flex-basis:100%;flex-wrap:nowrap;gap:6px}
+  .nc-case-head select {flex:1;width:0}
+  .nc-case-head p {max-width:115px;line-height:1.2}
+  .nc-actions {margin-left:auto}
+  .nc-inspector {width:96vw;height:84dvh;resize:none}
+}
+.nc-stock [data-widget-search] {width:clamp(75px,10vw,140px);margin-left:auto;min-width:0;padding:3px 6px;font-size:11px;color:var(--ink);background:var(--sheet);border:1px solid var(--line);border-radius:4px}
+.nc-stock [data-widget-search]:not([hidden])+.nc-pages {margin-left:0}
+@media(max-width:640px) {
+  .nc-stock>header {flex-wrap:wrap;gap:3px 6px}
+}

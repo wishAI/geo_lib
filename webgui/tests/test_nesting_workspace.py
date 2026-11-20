@@ -163,3 +163,41 @@ class NestingWorkspaceTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_case_catalog_matches_snapshot_seed_and_reports_missing_geometry(tmp_path):
+    from webgui import nesting_cases as cases
+
+    suite = 'algorithms/widget_nesting_2d/outputs/suite'
+    manifest = {'workspace': {'comparisonRoot': suite}, 'examples': [
+        {'id': 'case_comparison', 'parameters': [{'id': 'case', 'choices': ['tiles']}]}]}
+    folder = tmp_path / suite / 'tiles'
+    folder.mkdir(parents=True)
+    problem = {'boards': [{}], 'widgets': [{'id': 'tile', 'quantity': 4, 'polygon': {'shell': []}}]}
+    (folder / 'problem.json').write_text(json.dumps(problem))
+    (folder.parent / 'analysis.json').write_text(json.dumps({'results': [
+        {'case_id': 'tiles', 'engine': 'nfp', 'seed': 42, 'status': 'valid'},
+        {'case_id': 'tiles', 'engine': 'opennest', 'seed': 7, 'status': 'valid'},
+        {'case_id': 'tiles', 'engine': 'spyrrow', 'seed': 42, 'status': 'unsupported'}]}))
+    def candidates(relative):
+        return [('repo', tmp_path / relative)]
+    tile = cases.catalog(manifest, candidates)['tiles']
+    assert tile['summary']['pieces'] == 4 and tile['summary']['types'] == 1
+    assert tile['methods']['nfp']['missing'] and 'opennest' not in tile['methods']
+    assert tile['methods']['spyrrow']['status'] == 'unsupported'
+    run_id = '123456abcdef'
+    run = tmp_path / cases.RUN_ROOT / run_id
+    run.mkdir(parents=True)
+    record = dict(caseId='tiles', comparisonInput=f'{suite}/tiles/problem.json', status='succeeded',
+                  solverVersion='abc', timeLimitSeconds=2, results=[dict(engine='nfp', seed=42,
+                  status='valid', finishedAt='2026-11-20T08:00:00Z')])
+    (run / 'run.json').write_text(json.dumps(record))
+    (run / 'nfp_42.solution.json').write_text('{}')
+    updated = cases.catalog(manifest, candidates)['tiles']['methods']
+    assert updated['nfp']['version'] == 'abc' and updated['nfp']['tested'] == record['results'][0]['finishedAt']
+    assert not updated['nfp']['missing'] and updated['spyrrow'] == tile['methods']['spyrrow']
+    assert cases.geometry(manifest, candidates, 'tiles', 'nfp', run_id) == run / 'nfp_42.solution.json'
+    record['comparisonInput'] = 'some_other_input'
+    (run / 'run.json').write_text(json.dumps(record))
+    assert cases.geometry(manifest, candidates, 'tiles', 'nfp', run_id) is None
+    assert cases.catalog(manifest, candidates)['tiles']['methods']['nfp']['missing']

@@ -15,7 +15,8 @@ from .. import solver
 
 def parse_args():
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument('--algorithms', choices=['all', 'nfp'], default='nfp')
+    parser.add_argument('--algorithms', default='nfp')
+    parser.add_argument('--case-comparison', action='store_true')
     gui, remaining = parser.parse_known_args()
     original = sys.argv
     try:
@@ -23,7 +24,11 @@ def parse_args():
         args = solver._parse_args()
     finally:
         sys.argv = original
-    args.algorithms = ['nfp', 'opennest', 'spyrrow'] if gui.algorithms == 'all' else ['nfp']
+    engines = ['nfp', 'opennest', 'spyrrow']
+    args.algorithms = engines if gui.algorithms == 'all' else gui.algorithms.split(',')
+    if len(set(args.algorithms)) != len(args.algorithms) or set(args.algorithms) - set(engines):
+        parser.error('Unknown or duplicate comparison method')
+    args.case_comparison = gui.case_comparison
     return args
 
 
@@ -33,7 +38,9 @@ def execute_engine(args, output, engine, seed):
     command = [sys.executable, '-m', 'algorithms.widget_nesting_2d.benchmark', '--worker',
                '--problem', str(output / 'problem.json'), '--result', str(result),
                '--engine', engine, '--seed', str(seed), '--matched-seconds', str(args.time_limit_seconds),
-               '--sdk-seconds', str(args.time_limit_seconds), '--preserve-search-config', '--render']
+               '--sdk-seconds', str(args.time_limit_seconds)]
+    if not getattr(args, 'case_comparison', False):
+        command.extend(['--preserve-search-config', '--render'])
     started = datetime.now(timezone.utc).isoformat()
     clock = time.perf_counter()
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -57,16 +64,29 @@ def execute_engine(args, output, engine, seed):
     return row
 
 
+def input_summary(problem):
+    widgets = problem['widgets']
+    samples = sorted(widgets, key=lambda widget: -widget.get('quantity', 1))[:3]
+    return {'types': len(widgets), 'pieces': sum(w.get('quantity', 1) for w in widgets),
+            'boards': len(problem['boards']),
+            'samples': [{'id': w['id'], 'polygon': w['polygon']} for w in samples]}
+
+
 def main():
     args = parse_args()
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=False)
     raw = json.loads(Path(args.input).read_text())
     overrides = {key: getattr(args, key) for key in ('seed', 'beam_width', 'population_size', 'generations', 'rotation_step_degrees', 'rotation_mode', 'candidate_mode') if getattr(args, key) is not None}
-    raw.setdefault('config', {}).update(overrides)
+    comparison = getattr(args, 'case_comparison', False)
+    if not comparison:
+        raw.setdefault('config', {}).update(overrides)
     # Every adapter receives this exact snapshot, including original widget angle constraints.
-    (output / 'problem.json').write_text(json.dumps(raw, indent=2) + '\n')
-    seed = raw['config'].get('seed', 7)
+    if comparison:
+        shutil.copyfile(args.input, output / 'problem.json')
+    else:
+        (output / 'problem.json').write_text(json.dumps(raw, indent=2) + '\n')
+    seed = args.seed if comparison else raw['config'].get('seed', 7)
     revision = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True)
     run = {'id': output.name, 'caseId': Path(args.input).stem, 'startedAt': datetime.now(timezone.utc).isoformat(),
            'sourceRevision': revision.stdout.strip() or None, 'parameters': raw['config'],
@@ -78,6 +98,16 @@ def main():
                         'budget_note': 'Same requested time budget and captured input; local solver retains the selected population and generation limits. Inspect actual timings.',
                         'rotation_note': 'Original per-widget restrictions preserved. OpenNest approximates unconstrained free rotation in 5 degree steps.',
                         'spyrrow_contract': 'All-items strip feasibility probe; an oversized strip is inconclusive, with no partial-area score.'}}
+    if comparison:
+        run.update(caseId=Path(args.input).parent.name, comparisonInput=str(args.input),
+                   inputSummary=input_summary(raw))
+        run['contract']['budget_note'] = 'Matched benchmark budget with population 12 and generation cap 100000.'
+        run['contract']['rotation_note'] = raw.get('source', {}).get('rotation_variant')
+        source_files = ['constructive.py', 'nfp.py', 'problem.py', 'raster_start.py', 'solver.py']
+        digest = hashlib.sha256()
+        for name in source_files:
+            digest.update(f"{name}={run['sourceSha256'][name]}\n".encode())
+        run['solverVersion'] = digest.hexdigest()
     def save():
         temporary = output / 'run.json.tmp'
         temporary.write_text(json.dumps(run, indent=2) + '\n')

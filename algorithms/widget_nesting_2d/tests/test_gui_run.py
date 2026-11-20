@@ -75,3 +75,35 @@ def test_timeout_kills_worker_and_records_no_fabricated_score(tmp_path, monkeypa
     assert row['status'] == 'timeout'
     assert row['seed'] == 42
     assert 'score' not in row
+
+
+def test_case_update_replays_exact_snapshot_with_benchmark_search_limits(tmp_path, monkeypatch):
+    args = arguments(tmp_path)
+    args.case_comparison = True
+    args.algorithms = ['nfp']
+    source = run.Path(args.input)
+    source.write_text('{"widgets":[{"id":"A","polygon":{"shell":[]},"quantity":4}],"boards":[],"config":{"seed":9}}')
+    monkeypatch.setattr(run, 'parse_args', lambda: args)
+    commands = []
+    class Worker:
+        returncode = 0
+        def __init__(self, command, **kwargs):
+            commands.append(command)
+            result = run.Path(command[command.index('--result') + 1])
+            result.write_text('{"status":"valid"}')
+            result.with_suffix('.solution.json').write_text('{"placements":[]}')
+        def communicate(self, timeout):
+            return '', ''
+    monkeypatch.setattr(run.subprocess, 'Popen', Worker)
+    # Revision lookup also uses subprocess. Keep it separate from the worker.
+    monkeypatch.setattr(run.subprocess, 'run', lambda *a, **kw: SimpleNamespace(stdout='abc'))
+    run.main()
+    output = run.Path(args.output)
+    record = json.loads((output / 'run.json').read_text())
+    assert (output / 'problem.json').read_bytes() == source.read_bytes()
+    assert record['comparisonInput'] == args.input
+    assert len(record['solverVersion']) == 64
+    assert record['results'][0]['finishedAt']
+    assert record['inputSummary']['pieces'] == 4
+    assert '--preserve-search-config' not in commands[0]
+    assert commands[0][commands[0].index('--seed') + 1] == '42'

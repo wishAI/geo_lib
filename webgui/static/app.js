@@ -290,7 +290,17 @@
       app.innerHTML = '<div id="nesting-workspace"></div>';
       state.nestingRoot = app.querySelector('#nesting-workspace');
       const root = state.nestingRoot;
-      void import('/api/artifact?path=' + encodeURIComponent(sandbox.workspace.module)).then(module => {
+      const asset = path => '/api/artifact?path=' + encodeURIComponent(path);
+      const stylesheet = new Promise((resolve, reject) => {
+        if (!sandbox.workspace.style) { resolve(); return; }
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = asset(sandbox.workspace.style);
+        link.onload = resolve;
+        link.onerror = () => reject(new Error('Could not load nesting styles'));
+        app.prepend(link);
+      });
+      void Promise.all([import(asset(sandbox.workspace.module)), stylesheet]).then(([module]) => {
         if (root.isConnected) state.nestingWorkspace = module.mount(root, { sandbox, api, onStart: ensureJobPolling });
       }).catch(error => { if (root.isConnected) root.textContent = 'Nesting workspace unavailable: ' + error.message; });
       return;
@@ -1022,7 +1032,10 @@
       const catalog = await api('/api/catalog');
       state.catalog = catalog.sandboxes;
       renderStatus();
-      if(currentSandbox()?.trainingDashboard && app.querySelector('.lineage-workspace'))void loadTrainingTree(currentSandbox(),announce);
+      if (currentSandbox()?.workspace?.type === 'nesting' && state.nestingWorkspace && state.nestingRoot?.isConnected) {
+        if (announce) await state.nestingWorkspace.reload();
+        else void state.nestingWorkspace.refresh();
+      } else if(currentSandbox()?.trainingDashboard && app.querySelector('.lineage-workspace'))void loadTrainingTree(currentSandbox(),announce);
       else if (currentSandbox()?.designer?.type !== 'avpRemote' || !state.avpRemote) renderRoute();
       if (announce) {
         await Promise.all([status, jobs]);

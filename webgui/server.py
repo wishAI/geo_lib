@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import storage, avp_recordings
+from . import storage, avp_recordings, nesting_cases
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -1653,6 +1653,18 @@ class Handler(BaseHTTPRequestHandler):
                 cloud = storage.status()
                 self._json({"mac": {"online": True}, "tk2": remote_status(), "nextcloud": cloud, "checkedAt": utc_now()})
                 return
+            if parsed.path in {"/api/nesting/cases", "/api/nesting/geometry"}:
+                manifest = json.loads((REPO_ROOT / "algorithms/widget_nesting_2d/gui/manifest.json").read_text())
+                if parsed.path.endswith("/cases"):
+                    self._json(nesting_cases.catalog(manifest, artifact_candidates), revalidate=True)
+                else:
+                    path = nesting_cases.geometry(manifest, artifact_candidates,
+                        query.get("case", [""])[0], query.get("method", ["input"])[0], query.get("run", [""])[0])
+                    if path:
+                        self._file(path)
+                    else:
+                        self._error("Nesting geometry unavailable", HTTPStatus.NOT_FOUND)
+                return
             if parsed.path == "/api/nesting/history":
                 self._json(nesting_history(include_reports=query.get("include") == ["reports"]))
                 return
@@ -1670,6 +1682,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/artifact":
                 relative = query.get("path", [""])[0]
+                if relative.startswith('algorithms/widget_nesting_2d/gui/'):
+                    manifest = json.loads((REPO_ROOT / 'algorithms/widget_nesting_2d/gui/manifest.json').read_text())
+                    if any(a['path'] == relative and a.get('kind') in ('javascript', 'css') for a in manifest['artifacts']):
+                        self._file(_safe_under(REPO_ROOT, relative))
+                    else:
+                        self._error('Nesting UI asset is not declared', HTTPStatus.FORBIDDEN)
+                    return
                 is_avp = relative.startswith('algorithms/avp_remote/')
                 allowed = relative in avp_artifact_paths() if is_avp else (
                     relative in declared_artifact_paths(include_nesting=False) or relative in nesting_workspace_files())
