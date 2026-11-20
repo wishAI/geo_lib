@@ -19,8 +19,14 @@ from shapely.geometry import box
 
 from .case_library import build_case_library
 from .problem import ProblemSpec, save_solution
-from .solver import (SolverConfig, SolutionResult, Placement, _build_runtime, _initial_state,
-                     _apply_placement, _board_metrics, solve_problem, solution_to_dict, validate_solution)
+from .solver import (SolverConfig, SolutionResult, Placement, _build_runtime, _state_from_placements,
+                     _board_metrics, solve_problem, solution_to_dict, validate_solution)
+
+
+def worker_timeout(piece_count, search_seconds, *, minimum=15):
+    """Allow a native iteration, validation and export to finish after the soft deadline."""
+    grace = 10 + min(300, max(0, piece_count - 32) / 3)
+    return max(minimum, search_seconds + grace)
 
 
 class Unsupported(ValueError):
@@ -95,9 +101,7 @@ def spyrrow_solution(problem, config, seconds):
 
 def _result_from_placements(problem, config, placements, engine, seconds):
     boards, items = _build_runtime(problem, config)
-    state = _initial_state(boards)
-    for p in placements:
-        state = _apply_placement(state, p)
+    state = _state_from_placements(placements, boards, items)
     placed_ids = {p.item_instance_id for p in placements}
     skipped = tuple(i for i in items if i not in placed_ids)
     metrics = tuple(_board_metrics(b, bs) for b, bs in zip(boards, state.board_states))
@@ -112,7 +116,6 @@ def sdk_solution(problem, config, engine, seconds):
     if engine == 'spyrrow':
         return spyrrow_solution(problem, config, seconds)
     boards, items = _build_runtime(problem, config)
-    item_list = list(items.values())
     placements = []
     if engine == 'opennest':
         from compas.geometry import Polyline
@@ -123,25 +126,35 @@ def sdk_solution(problem, config, engine, seconds):
                 pts.append(pts[0])
             return Polyline(pts)
         parts, sheets = nest_geo(), nest_sheets()
-        for item in item_list:
+        copies = {}
+        for item in items.values():
+            copies.setdefault(item.widget_id, []).append(item)
+        groups = list(copies.values())
+        for group in groups:
+            item = group[0]
             angles = sorted(v.angle_degrees for v in item.rotation_variants)
             n = 72 if item.free_rotation else len(angles)
             if not item.free_rotation and any(abs(a-i*360/n) > 1e-5 for i, a in enumerate(angles)):
                 raise Unsupported('OpenNest accepts uniform rotation counts, not this angle list')
             p = item.polygon_local
-            parts.add_part(line(p.exterior.coords), holes=[line(r.coords) for r in p.interiors], rotations=n)
+            parts.add_part(line(p.exterior.coords), holes=[line(r.coords) for r in p.interiors],
+                           copies=len(group), rotations=n)
         for b in boards:
             sheets.add_sheet(line(b.polygon.exterior.coords), holes=[line(r.coords) for r in b.polygon.interiors])
         result = opennest(generations=100000, rotations=72 if config.rotation_mode == "free" else 4, spacing=0, seed=config.seed,
                           num_seeds=1, use_parallel=False, exact_nfp=True, use_holes=True,
                           time_budget_secs=seconds, verbose=False).solve(parts, sheets)
+        next_copy = [0] * len(groups)
         for raw in result.placements:
             if int(raw["sheet_id"]) == -1:
                 continue
             i, board_index = int(raw['part_index']), int(raw['sheet_id'])
-            if not 0 <= i < len(item_list) or not 0 <= board_index < len(boards):
+            if not 0 <= i < len(groups) or not 0 <= board_index < len(boards):
                 raise AssertionError('SDK used an unrequested item or sheet')
-            item = item_list[i]
+            if next_copy[i] >= len(groups[i]):
+                raise AssertionError('SDK returned more placed copies than requested')
+            item = groups[i][next_copy[i]]
+            next_copy[i] += 1
             angle = math.degrees(raw['angle']) % 360
             polygon = translate(rotate(item.polygon_local, angle, origin=(0,0)), raw['tx'] + result.sheet_origins[board_index][0],
                                 raw['ty'] + result.sheet_origins[board_index][1])
@@ -236,7 +249,7 @@ def main():
     parser.add_argument('--diverse', action='store_true', help='Include mixed scenes with 66–256 distinct outlines')
     parser.add_argument('--engines', nargs='+', default=['contact', 'nfp', 'opennest'])
     parser.add_argument('--seeds', nargs='+', type=int, default=[7, 42])
-    parser.add_argument('--timeout', type=float, default=30)
+    parser.add_argument('--timeout', type=float, help='Hard worker limit in seconds (default scales with piece count and search budget)')
     parser.add_argument('--rotation-mode', choices=['free', 'discrete'], default='free')
     parser.add_argument('--matched-seconds', type=float, default=None, help='Soft search budget for local and SDK engines')
     parser.add_argument('--sdk-seconds', type=float, default=2)
@@ -251,6 +264,8 @@ def main():
     parser.add_argument('--engine')
     parser.add_argument('--seed', type=int, default=7)
     args = parser.parse_args()
+    if args.timeout is not None and (not math.isfinite(args.timeout) or args.timeout <= 0):
+        parser.error('--timeout must be finite and positive')
     if args.matched_seconds is not None:
         if not math.isfinite(args.matched_seconds) or args.matched_seconds <= 0:
             parser.error("--matched-seconds must be finite and positive")
@@ -306,6 +321,8 @@ def main():
         directory = root / case_id
         directory.mkdir(exist_ok=True)
         case_raw = benchmark_problem(case.problem, args.rotation_mode)
+        pieces = sum(w.get('quantity', 1) for w in case_raw['widgets'])
+        timeout = args.timeout if args.timeout is not None else worker_timeout(pieces, args.sdk_seconds, minimum=30)
         problem_path = directory / 'problem.json'
         if args.resume and problem_path.exists():
             from .problem import _round_value
@@ -328,21 +345,22 @@ def main():
                     cmd.append('--render')
                 if args.legacy_solver:
                     cmd.extend(['--legacy-solver', args.legacy_solver])
-                jobs.append((cmd, result, case_id, seed, engine))
+                jobs.append((cmd, result, case_id, seed, engine, timeout))
     def execute(job):
-        cmd, result, case_id, seed, engine = job
+        cmd, result, case_id, seed, engine, timeout = job
         result.unlink(missing_ok=True)
         start = time.perf_counter()
         try:
-            completed = subprocess.run(cmd, capture_output=True, text=True, timeout=args.timeout)
+            completed = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
             if completed.returncode or not result.exists():
                 row = {'status': 'error', 'returncode': completed.returncode,
                        'reason': completed.stderr[-2000:] or f'Worker exited with code {completed.returncode} without a result'}
             else:
                 row = json.loads(result.read_text())
         except subprocess.TimeoutExpired:
-            row = {'status': 'timeout', 'reason': f'exceeded {args.timeout}s hard process limit'}
-        row.update(case_id=case_id, seed=seed, engine=engine, wall_seconds=time.perf_counter()-start)
+            row = {'status': 'timeout', 'reason': f'exceeded {timeout:g}s hard process limit'}
+        row.update(case_id=case_id, seed=seed, engine=engine, hard_timeout_seconds=timeout,
+                   wall_seconds=time.perf_counter()-start)
         return row
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for future in as_completed([pool.submit(execute, job) for job in jobs]):

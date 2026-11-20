@@ -109,6 +109,9 @@ class ItemRuntime:
     rotation_variants: tuple["RotationVariant", ...]
     free_rotation: bool = False
 
+    def variant_at(self, angle):
+        return RotationVariant.from_polygon(self.polygon_local, angle, self.rotation_variants[0].anchor_limit)
+
 
 @dataclass(frozen=True)
 class RotationVariant:
@@ -116,6 +119,11 @@ class RotationVariant:
     polygon: Polygon
     bounds: tuple[float, float, float, float]
     anchor_limit: int = 12
+
+    @classmethod
+    def from_polygon(cls, polygon, angle, anchor_limit):
+        rotated = shapely_rotate(polygon, angle, origin=(0., 0.))
+        return cls(angle, rotated, rotated.bounds, anchor_limit)
 
     @cached_property
     def anchor_points(self) -> tuple[tuple[float, float], ...]:
@@ -375,11 +383,6 @@ def _board_fit_angles(polygon, boards, variants, tolerance):
     return result
 
 
-def _rotation_variant(polygon, angle, config):
-    rotated = shapely_rotate(polygon, angle, origin=(0., 0.))
-    return RotationVariant(angle, rotated, rotated.bounds, config.max_item_anchor_points)
-
-
 def _build_runtime(problem: ProblemSpec, config: SolverConfig) -> tuple[list[BoardRuntime], dict[str, ItemRuntime]]:
     boards: list[BoardRuntime] = []
     for board in problem.boards:
@@ -403,10 +406,10 @@ def _build_runtime(problem: ProblemSpec, config: SolverConfig) -> tuple[list[Boa
         hole_area = sum(Polygon(ring).area for ring in widget.polygon.holes)
         free_rotation = _free_rotation(widget, config)
         angles = _free_seed_angles(local_polygon, boards) if free_rotation else _allowed_angles(widget, config)
-        rotation_variants = tuple(_rotation_variant(local_polygon, a, config) for a in angles)
+        rotation_variants = tuple(RotationVariant.from_polygon(local_polygon, a, config.max_item_anchor_points) for a in angles)
         if free_rotation:
             fit_angles = _board_fit_angles(local_polygon, boards, rotation_variants, config.placement_tolerance)
-            rotation_variants += tuple(_rotation_variant(local_polygon, a, config) for a in fit_angles)
+            rotation_variants += tuple(RotationVariant.from_polygon(local_polygon, a, config.max_item_anchor_points) for a in fit_angles)
         for index in range(widget.quantity):
             item_id = f"{widget.widget_id}#{index + 1}"
             items[item_id] = ItemRuntime(
@@ -790,7 +793,7 @@ def _find_item_candidates(item, state, boards, config, deadline=None):
         angles = [(best.rotation_degrees + sign*step) % 360 for sign in (-1, 1)]
         angles = [a for a in angles if round(a, 9) not in seen]
         seen.update(round(a, 9) for a in angles)
-        variants = tuple(_rotation_variant(item.polygon_local, a, config) for a in angles)
+        variants = tuple(item.variant_at(a) for a in angles)
         refined = _find_angle_candidates(replace(item, rotation_variants=variants), state, boards, config, deadline)
         candidates.extend(refined)
         if refined:
@@ -1030,7 +1033,7 @@ def _refine_placed_rotations(state, boards, items, config, deadline):
         if all(abs((v.angle_degrees-old.rotation_degrees+180)%360-180) > 1e-8
                for v in item.rotation_variants):
             item = replace(item, rotation_variants=(
-                _rotation_variant(item.polygon_local, old.rotation_degrees, config), *item.rotation_variants))
+                item.variant_at(old.rotation_degrees), *item.rotation_variants))
         fixed = [p for p in state.placed if p.item_instance_id != old.item_instance_id]
         base = _state_from_placements(fixed, boards, items)
         base = replace(base, skipped_item_ids=state.skipped_item_ids, skipped_area=state.skipped_area)
@@ -1106,7 +1109,8 @@ def solve_problem(problem: ProblemSpec, config: SolverConfig | None = None, *,
     # Build a cheap full-scene incumbent before exhaustive polygon candidates.
     # On small scenes retain the existing hole-aware search and its scoring.
     warm_full = False
-    if effective_config.constructive_start and effective_config.candidate_mode == 'nfp' and (len(items) >= 32 or any(i.free_rotation for i in items.values())):
+    has_free_rotation = any(i.free_rotation for i in items.values())
+    if effective_config.constructive_start and effective_config.candidate_mode == 'nfp' and (len(items) >= 32 or has_free_rotation):
         try:
             from .constructive import envelope_layouts
         except ImportError:  # script mode
@@ -1120,42 +1124,61 @@ def solve_problem(problem: ProblemSpec, config: SolverConfig | None = None, *,
         quick_items = {k: replace(i, rotation_variants=tuple(
             v for v in i.rotation_variants if abs(v.angle_degrees % 90) < 1e-8))
             if i.free_rotation else i for k, i in items.items()}
-        pools = (quick_items, _compact_angle_items(items), items) if any(i.free_rotation for i in items.values()) else (items,)
+        pools = (quick_items, _compact_angle_items(items), items) if has_free_rotation else (items,)
         attempts = 0
         layouts = chain.from_iterable(envelope_layouts(boards, pool, warm_deadline,
                                        effective_config.placement_tolerance) for pool in pools)
-        if len(items) <= 32 and any(i.free_rotation for i in items.values()):
+        if len(items) <= 32 and has_free_rotation:
             layouts = chain(layouts, _strip_envelope_layouts(boards, pools, warm_deadline,
                                                             effective_config.placement_tolerance))
-        for raw_placements in layouts:
-            attempts += 1
-            placements = [_build_placement(items[key], boards[bi], bi, variant.angle_degrees,
-                                          shapely_translate(variant.polygon, xoff=x, yoff=y))
-                          for key, bi, variant, x, y in raw_placements]
+
+        def consider_layout(raw):
+            nonlocal best_state, best_metrics, best_order, warm_full
+            if best_metrics and round(sum(items[k].area for k, *_ in raw), 6) < best_metrics[0]:
+                return
+            placements = [_build_placement(items[k], boards[bi], bi, v.angle_degrees,
+                                           shapely_translate(v.polygon, xoff=x, yoff=y))
+                          for k, bi, v, x, y in raw]
             state = _state_from_placements(placements, boards, items)
-            ids = {p.item_instance_id for p in placements}
-            for key in item_ids:
-                if key not in ids:
-                    state = _skip_item(state, items[key])
-            key = _state_rank_key(state, boards)
-            if best_metrics is None or key > best_metrics:
-                best_state, best_metrics = state, key
-                best_order = tuple(p.item_instance_id for p in state.placed) + state.skipped_item_ids
-            if not state.skipped_item_ids:
-                warm_full = True
-                # Continue through the angular restarts even after a cardinal
-                # full fit. Only the best complete objective survives.
+            placed_ids = {p.item_instance_id for p in placements}
+            skipped = tuple(k for k in item_ids if k not in placed_ids)
+            state = replace(state, skipped_item_ids=skipped, skipped_area=sum(items[k].area for k in skipped))
+            rank = _state_rank_key(state, boards)
+            if best_metrics is None or rank > best_metrics:
+                best_state, best_metrics = state, rank
+                best_order = tuple(p.item_instance_id for p in placements) + skipped
+                warm_full = not skipped
+                if warm_full:
+                    aggregate_stats.setdefault('first_full_fit_seconds', time.perf_counter() - started)
+
+        for raw in layouts:
+            attempts += 1
+            consider_layout(raw)
         aggregate_stats['constructive_attempts'] = attempts
         aggregate_stats['constructive_seconds'] = time.perf_counter() - started
         aggregate_stats['constructive_placed'] = best_state.placed_count if best_state else 0
         tight_holes = (any(i.hole_area for i in items.values()) and
                        sum(i.area for i in items.values()) >= .95*sum(b.area for b in boards))
         filled_sheet = warm_full and best_state.placed_area >= sum(b.area for b in boards)-effective_config.placement_tolerance
+        if len(items) > 32 and has_free_rotation and not filled_sheet:
+            try:
+                from .raster_start import profile_layouts
+            except ImportError:  # script mode
+                from raster_start import profile_layouts
+            # A partial warm start still needs time for hole-aware construction and repair.
+            duration = time_limit_seconds or 8.
+            repair_cutoff = None if warm_full else started + duration * .60
+            attempts = 0
+            for raw in profile_layouts(boards, items, started + duration,
+                                       seed=effective_config.seed, partial_deadline=repair_cutoff):
+                attempts += 1
+                consider_layout(raw)
+            aggregate_stats['profile_attempts'] = attempts
         # If just one of many pieces is missing, preserve time for direct
         # insertion into the existing layout before a broader restart search.
         almost_full = (not warm_full and len(items) > 6 and best_state is not None
                        and best_state.placed_count == len(items)-1)
-        if (1 < len(items) <= 32 and any(i.free_rotation for i in items.values())
+        if (1 < len(items) <= 32 and has_free_rotation
                 and not tight_holes and not filled_sheet and not almost_full and not _expired(deadline)):
             try:
                 from .raster_start import raster_search
@@ -1166,18 +1189,7 @@ def solve_problem(problem: ProblemSpec, config: SolverConfig | None = None, *,
             attempts = 0
             for raw in raster_search(boards, items, joint_deadline, seed=effective_config.seed):
                 attempts += 1
-                placements = [_build_placement(items[k], boards[bi], bi, v.angle_degrees,
-                                              shapely_translate(v.polygon, xoff=x, yoff=y))
-                              for k, bi, v, x, y in raw]
-                state = _state_from_placements(placements, boards, items)
-                ids = {p.item_instance_id for p in placements}
-                for k in item_ids:
-                    if k not in ids:
-                        state = _skip_item(state, items[k])
-                key = _state_rank_key(state, boards)
-                if best_metrics is None or key > best_metrics:
-                    best_state, best_metrics = state, key
-                    best_order = tuple(p.item_instance_id for p in state.placed) + state.skipped_item_ids
+                consider_layout(raw)
             aggregate_stats['joint_rotation_candidates'] = attempts
             warm_full = best_state is not None and not best_state.skipped_item_ids
         if (not warm_full or 1 < len(items) <= 32) and not _expired(deadline):
@@ -1193,17 +1205,7 @@ def solve_problem(problem: ProblemSpec, config: SolverConfig | None = None, *,
                 if _expired(raster_deadline):
                     break
                 raw = raster_layout(boards, pool, raster_deadline, resolution=resolution, order_mode=mode)
-                placements = [_build_placement(items[k], boards[bi], bi, v.angle_degrees,
-                                              shapely_translate(v.polygon, xoff=x, yoff=y))
-                              for k, bi, v, x, y in raw]
-                state = _state_from_placements(placements, boards, items)
-                ids = {p.item_instance_id for p in placements}
-                for k in item_ids:
-                    if k not in ids:
-                        state = _skip_item(state, items[k])
-                if best_metrics is None or _state_rank_key(state, boards) > best_metrics:
-                    best_state, best_metrics = state, _state_rank_key(state, boards)
-                    best_order = tuple(p.item_instance_id for p in state.placed) + state.skipped_item_ids
+                consider_layout(raw)
                 aggregate_stats['raster_placed'] = best_state.placed_count
                 if not best_state.skipped_item_ids:
                     warm_full = True
@@ -1221,11 +1223,13 @@ def solve_problem(problem: ProblemSpec, config: SolverConfig | None = None, *,
                 best_order = tuple(p.item_instance_id for p in repaired.placed) + repaired.skipped_item_ids
             warm_full = not best_state.skipped_item_ids
         if warm_full:
-            aggregate_stats['termination_reason'] = 'constructive_full_fit'
-            aggregate_stats['first_full_fit_seconds'] = time.perf_counter() - started
+            aggregate_stats['termination_reason'] = ('constructive_full_fit_with_profile_search'
+                                                     if aggregate_stats.get('profile_attempts')
+                                                     else 'constructive_full_fit')
+            aggregate_stats.setdefault('first_full_fit_seconds', time.perf_counter() - started)
 
     search_deadline = deadline
-    refine_small = len(items) <= 32 and any(i.free_rotation for i in items.values())
+    refine_small = len(items) <= 32 and has_free_rotation
 
     for _generation in range(0 if warm_full else effective_config.generations):
         evaluated: list[tuple[tuple[float, ...], tuple[str, ...], LayoutState]] = []

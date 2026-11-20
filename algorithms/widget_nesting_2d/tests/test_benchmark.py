@@ -95,3 +95,32 @@ def test_spyrrow_rejects_impossible_free_height_before_native_call(monkeypatch):
     monkeypatch.setitem(__import__('sys').modules, 'spyrrow', SimpleNamespace())
     with pytest.raises(Unsupported, match='strip height'):
         spyrrow_solution(problem, SolverConfig.from_problem(problem), 2)
+
+
+def test_opennest_native_copies_have_distinct_instance_ids(monkeypatch):
+    from algorithms.widget_nesting_2d.benchmark import sdk_solution
+    import sys
+    polygon = {'shell': [[0, 0], [1, 0], [1, 1], [0, 1]]}
+    problem = ProblemSpec.from_json({
+        'boards': [{'id': 'b', 'polygon': {'shell': [[0, 0], [10, 0], [10, 5], [0, 5]]}}],
+        'widgets': [{'id': name, 'quantity': qty, 'polygon': polygon, 'allowed_angles_degrees': [0]}
+                    for name, qty in [('A', 3), ('B', 1)]]})
+    submitted = []
+    # Native results reference type indices and can arrive out of input order.
+    rows = [dict(part_index=i, sheet_id=sheet, tx=x, ty=.5, angle=0.)
+            for i, sheet, x in [(1, 0, .5), (0, 0, 2), (0, -1, 0), (0, 0, 4)]]
+    result = SimpleNamespace(placements=rows, sheet_origins=[(0, 0)])
+    fake = SimpleNamespace(nest_geo=lambda: SimpleNamespace(add_part=lambda *a, **kw: submitted.append(kw['copies'])),
+                           nest_sheets=lambda: SimpleNamespace(add_sheet=lambda *a, **kw: None),
+                           opennest=lambda **kw: SimpleNamespace(solve=lambda *a: result))
+    monkeypatch.setitem(sys.modules, 'compas_nest', fake)
+    monkeypatch.setitem(sys.modules, 'compas.geometry', SimpleNamespace(Polyline=lambda p: p))
+    cfg = SolverConfig.from_problem(problem)
+    solution = sdk_solution(problem, cfg, 'opennest', 2)
+    validate_solution(problem, solution, config=cfg)
+    assert submitted == [3, 1]
+    assert [p.item_instance_id for p in solution.placements] == ['B#1', 'A#1', 'A#2']
+    assert solution.skipped_item_ids == ('A#3',)
+    rows.append(rows[0])
+    with pytest.raises(AssertionError, match='more placed copies'):
+        sdk_solution(problem, cfg, 'opennest', 2)

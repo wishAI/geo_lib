@@ -194,14 +194,13 @@
         "-m",
         "algorithms.widget_nesting_2d.gui.run",
         "--case-comparison",
+        "--size-based-budget",
         "--input",
         "algorithms/widget_nesting_2d/outputs/joint_rotation_final_comparison/{case}/problem.json",
         "--output",
         "algorithms/widget_nesting_2d/outputs/gui_example",
         "--seed",
         "42",
-        "--time-limit-seconds",
-        "2",
         "--algorithms",
         "{methods}"
       ],
@@ -636,6 +635,7 @@
       "algorithms/widget_nesting_2d/outputs/joint_rotation_v2_sdk_2s"
     ],
     "style": "algorithms/widget_nesting_2d/gui/cases.css",
-    "comparisonRoot": "algorithms/widget_nesting_2d/outputs/joint_rotation_final_comparison"
+    "comparisonRoot": "algorithms/widget_nesting_2d/outputs/joint_rotation_final_comparison",
+    "comparisonBudget": {"piecesPerBlock": 32, "secondsPerBlock": 2, "maxSeconds": 30, "wallSeconds": 60}
   }
 }

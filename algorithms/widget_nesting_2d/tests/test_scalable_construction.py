@@ -85,3 +85,95 @@ def test_mixed_catalog_has_real_diversity_and_valid_independent_witness():
     assert case.problem['source']['known_feasible']
     assert 'witness' not in case.problem
     assert not lib['source_mix_66_dense'].problem['source']['known_feasible']
+
+
+def test_dense_free_rotation_improves_remainder_after_full_fit(monkeypatch):
+    from itertools import islice
+    from algorithms.widget_nesting_2d import raster_start
+    from algorithms.widget_nesting_2d.benchmark import benchmark_problem
+
+    raw = build_case_library(include_diverse=True)['simple_mix_128_dense'].problem
+    problem = ProblemSpec.from_json(benchmark_problem(raw, 'free'))
+    config = SolverConfig.from_problem(problem, {'seed': 42})
+    search = raster_start.profile_layouts
+    # Fix search effort across machines and exercise the solver's incumbent selection.
+    monkeypatch.setattr(raster_start, 'profile_layouts', lambda boards, items, deadline, seed, partial_deadline:
+                        islice(search(boards, items, float('inf'), seed=seed), 2))
+    result = solve_problem(problem, config)
+    validate_solution(problem, result, config=config)
+    assert len(result.placements) == 128
+    assert result.search_stats['non_cardinal_placements'] > 0
+    assert result.max_rest_rectangle_area > .12 * result.board_metrics[0]['board_area']
+
+
+def test_column_support_contains_exact_rotated_polygon_slices():
+    from shapely.affinity import rotate
+    from shapely.geometry import Polygon, box
+    from algorithms.widget_nesting_2d.raster_start import _column_profile
+
+    outline = Polygon([(0, 0), (4, 0), (4, 1), (1, 1), (1, 3), (4, 3), (4, 4), (0, 4)])
+    for angle in (0, 17.321, 90):
+        shape = translate(rotate(outline, angle), -31, 7)
+        x0, y0, x1, y1 = shape.bounds
+        step = (x1-x0)/23
+        lower, upper = _column_profile(shape, step)
+        for j, (bottom, top) in enumerate(zip(lower, upper)):
+            slab = box(x0+j*step, y0, x0+(j+1)*step, y1)
+            part = shape.intersection(slab)
+            if part.area > 0:
+                assert y0 + bottom <= part.bounds[1] + 1e-9
+                assert y0 + top >= part.bounds[3] - 1e-9
+
+
+def test_profile_search_preserves_restricted_angles_on_offset_boards():
+    from itertools import islice
+    from algorithms.widget_nesting_2d.raster_start import profile_layouts
+
+    p = ProblemSpec.from_json({
+        'boards': [{'id': name, 'polygon': {'shell': [[x, 5], [x+6, 5], [x+6, 11], [x, 11]]}}
+                   for name, x in [('left', -14), ('right', 12)]],
+        'widgets': [{'id': 'fixed', 'quantity': 2, 'allowed_angles_degrees': [90],
+                     'polygon': {'shell': [[0, 0], [5, 0], [5, 4], [0, 4]]}},
+                    {'id': 'free', 'quantity': 1, 'polygon': {'shell': [[0, 0], [3, .4], [1, 1]]}}]})
+    config = SolverConfig.from_problem(p)
+    boards, items = _build_runtime(p, config)
+    for raw in islice(profile_layouts(boards, items, float('inf'), seed=3), 4):
+        placements = [_build_placement(items[k], boards[bi], bi, v.angle_degrees, translate(v.polygon, x, y))
+                      for k, bi, v, x, y in raw]
+        result = _result_from_placements(p, config, placements, 'profile', 0)
+        validate_solution(p, result, config=config)
+        assert len(placements) == 3
+        assert {p.board_index for p in placements} == {0, 1}
+
+
+def test_converged_profile_packs_the_top_piece_under_a_bridge():
+    from algorithms.widget_nesting_2d.raster_start import _column_profile, _fill_profile_gaps
+
+    def rectangle(width, height):
+        return {'shell': [[0, 0], [width, 0], [width, height], [0, height]]}
+
+    problem = ProblemSpec.from_json({
+        'boards': [{'id': 'offset', 'polygon': {'shell': [[10, 5], [20, 5], [20, 15], [10, 15]]}}],
+        'widgets': [{'id': name, 'quantity': qty, 'polygon': rectangle(w, h), 'allowed_angles_degrees': [0]}
+                    for name, qty, w, h in [('post', 2, 1, 4), ('bridge', 1, 10, 1), ('tile', 1, 2, 2)]]})
+    config = SolverConfig.from_problem(problem)
+    boards, items = _build_runtime(problem, config)
+    layout = []
+    for key, col, lift in [('post#1', 0, 0), ('post#2', 9, 0), ('bridge#1', 0, 4), ('tile#1', 3, 5)]:
+        v = items[key].rotation_variants[0]
+        layout.append((key, 0, v, 10+col-v.bounds[0], 5+lift-v.bounds[1]))
+
+    def profile(widget, angle, width):
+        v = items[f'{widget}#1'].rotation_variants[0]
+        assert v.angle_degrees == angle
+        lower, upper = _column_profile(v.polygon, width/100)
+        return v, (lower, upper, upper.mean())
+
+    compact = _fill_profile_gaps(layout, boards[0], 100, items, profile, float('inf'))
+    placements = [_build_placement(items[k], boards[i], i, v.angle_degrees, translate(v.polygon, x, y))
+                  for k, i, v, x, y in compact]
+    result = _result_from_placements(problem, config, placements, 'profile', 0)
+    validate_solution(problem, result, config=config)
+    assert len(placements) == 4
+    assert result.max_rest_rectangle_area == 50
+    assert next(p for p in placements if p.widget_id == 'tile').polygon.bounds[3] <= 9

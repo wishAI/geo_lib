@@ -129,7 +129,8 @@ main#app:has(.nc) {min-height:0;flex:1;width:100%;max-width:none;padding:12px 20
   .nc-case-head>div:first-child {flex-basis:100%;flex-wrap:nowrap;gap:6px}
   .nc-case-head select {flex:1;width:0}
   .nc-case-head p {max-width:115px;line-height:1.2}
-  .nc-actions {margin-left:auto}
+  .nc-actions {width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .nc-actions button:not(.button) {padding:4px;white-space:normal}
   .nc-inspector {width:96vw;height:84dvh;resize:none}
 }
 .nc-stock [data-widget-search] {width:clamp(75px,10vw,140px);margin-left:auto;min-width:0;padding:3px 6px;font-size:11px;color:var(--ink);background:var(--sheet);border:1px solid var(--line);border-radius:4px}

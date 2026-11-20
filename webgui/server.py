@@ -944,7 +944,7 @@ class Job:
     process: subprocess.Popen[str] | None = field(default=None, repr=False)
 
     def public(self) -> dict:
-        return {
+        payload = {
             "id": self.id,
             "sandbox": self.sandbox,
             "example": self.example,
@@ -960,6 +960,9 @@ class Job:
             "log": self.log,
             "sync": list(self.sync),
         }
+        if self.sandbox == 'widget_nesting_2d' and self.example == 'case_comparison' and self.status == 'running':
+            payload['comparisonProgress'] = nesting_cases.progress(REPO_ROOT, self.id)
+        return payload
 
 
 class JobManager:
@@ -1070,7 +1073,10 @@ class JobManager:
             record["error"] = job.log[-8000:]
         path = _safe_under(REPO_ROOT, relative)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(record, indent=2) + "\n")
+        # Readers can request the catalog as soon as the worker exits.
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(record, indent=2) + "\n")
+        temporary.replace(path)
 
     def _run(self, job: Job) -> None:
         with self.lock:

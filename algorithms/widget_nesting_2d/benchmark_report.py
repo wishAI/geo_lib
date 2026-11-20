@@ -258,6 +258,9 @@ def main():
     contract = report['contract']
     rotation_note = contract.get('rotation_note', 'Original allowed rotations preserved.')
     provenance_note = contract.get('provenance_note', '')
+    timeout = contract.get('hard_timeout_seconds')
+    timeout_text = (f'{timeout:g} seconds' if timeout is not None else
+                    'scaled by case size and recorded for each trial')
     budget_text = (f"Each engine receives a {contract['matched_seconds']:g}-second soft search budget. Inspect actual solve times: geometry operations and SDK calls can overshoot."
                    if contract.get('matched_seconds') is not None else
                    f"Local solvers use the case search counts; OpenNest gets a {contract['sdk_budget_seconds']:g}-second native budget. This is not an equal-time ranking.")
@@ -265,7 +268,7 @@ def main():
           '<style>body{font:15px system-ui;color:#243746;background:#f8fafb;margin:32px auto;max-width:1400px;padding:0 20px}h1{font-size:30px}table{border-collapse:collapse;width:100%;background:white}th,td{text-align:left;padding:10px;border-bottom:1px solid #dde3e8}th{background:#e8eef1}small{color:#526577}details{margin:16px 0;padding:12px;background:white;border:1px solid #dde3e8;border-radius:8px}summary{cursor:pointer;font-weight:650}.layouts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}svg{display:block;width:100%;height:190px;margin:12px 0}.note{max-width:1000px;line-height:1.6}a{color:#236b91}pre{white-space:pre-wrap}</style>',
           '<h1>2D nesting: geometry, search, and SDK comparison</h1>',
           f'<p>{len(cases)} cases · {len(rows)} trials · seeds {html.escape(str(report["contract"]["seeds"]))} · TK2 Linux</p>',
-          f'<p class="note">Fixed sheets, unchanged shapes, zero requested clearance. {html.escape(rotation_note)} Primary score: placed area. Secondary score: largest proven edge rectangle. {budget_text} The outer process timeout is {contract["hard_timeout_seconds"]:g} seconds, including startup. Concurrent trials: {contract.get("concurrent_jobs",1)}. Unsupported constraints and timeouts have no quality score.</p>',
+          f'<p class="note">Fixed sheets, unchanged shapes, zero requested clearance. {html.escape(rotation_note)} Primary score: placed area. Secondary score: largest proven edge rectangle. {budget_text} The outer process timeout is {timeout_text}, including startup. Concurrent trials: {contract.get("concurrent_jobs",1)}. Unsupported constraints and timeouts have no quality score.</p>',
           f'<p class="note">{html.escape(provenance_note)}</p>',
           '<table><tr><th>Engine</th><th>Valid</th><th>Timeout</th><th>Unsupported</th><th>Strip exceeds board</th><th>Error</th></tr>']
     for engine in engines:

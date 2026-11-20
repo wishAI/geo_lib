@@ -196,6 +196,20 @@ def test_case_catalog_matches_snapshot_seed_and_reports_missing_geometry(tmp_pat
     updated = cases.catalog(manifest, candidates)['tiles']['methods']
     assert updated['nfp']['version'] == 'abc' and updated['nfp']['tested'] == record['results'][0]['finishedAt']
     assert not updated['nfp']['missing'] and updated['spyrrow'] == tile['methods']['spyrrow']
+    record.update(timeLimitSeconds=8, contract={'size_based_budget': True})
+    (run / 'run.json').write_text(json.dumps(record))
+    assert cases.catalog(manifest, candidates)['tiles']['methods']['nfp']['matched_seconds'] == 8
+    record.update(status='running', algorithms=['nfp', 'opennest'], contract={'size_based_budget': True, 'wall_limit_seconds': 60})
+    (run / 'run.json').write_text(json.dumps(record))
+    assert cases.catalog(manifest, candidates)['tiles']['methods']['nfp']['run'] == run_id
+    assert cases.progress(tmp_path, run_id) == {'case':'tiles', 'methods':['nfp', 'opennest'],
+                                                'completed':['nfp'], 'wallSeconds':60}
+    record['status'] = 'succeeded'
+    legacy = tmp_path / cases.RUN_ROOT / '123456abcdee'
+    legacy.mkdir()
+    (legacy / 'run.json').write_text(json.dumps(dict(record, timeLimitSeconds=2, contract={},
+                                                    finishedAt='2026-11-21T08:00:00Z')))
+    assert cases.catalog(manifest, candidates)['tiles']['methods']['nfp']['run'] == run_id
     assert cases.geometry(manifest, candidates, 'tiles', 'nfp', run_id) == run / 'nfp_42.solution.json'
     record['comparisonInput'] = 'some_other_input'
     (run / 'run.json').write_text(json.dumps(record))

@@ -7,6 +7,7 @@ import math
 import random
 import time
 from dataclasses import replace
+from functools import lru_cache
 import numpy as np
 import shapely
 from shapely.geometry import box
@@ -220,3 +221,229 @@ def raster_search(boards, items, deadline, *, seed, resolution=192):
             best = max(rank, best) if best is not None else rank
             best_stock = max(stock_rank, best_stock) if best_stock is not None else stock_rank
             yield raw
+
+
+def _column_profile(polygon, step):
+    """Conservative lower/upper support in each vertical slab, in board units."""
+    x0, y0, x1, y1 = polygon.bounds
+    count = max(1, math.ceil((x1-x0)/step))
+    edges = np.asarray(polygon.exterior.coords) - (x0, y0)
+    left, right = edges[:-1], edges[1:]
+    dx = right[:, 0] - left[:, 0]
+    # A column's extrema occur at a vertex or where an edge crosses its sides.
+    # Vertical edges are covered by the adjacent nonvertical edges' endpoints.
+    active = dx != 0
+    x, y = left[active].T
+    dx = dx[active]
+    dy = (right[:, 1]-left[:, 1])[active]
+    boundaries = np.arange(count+1)[:, None] * step
+    lower = np.full(count, np.inf)
+    upper = np.full(count, -np.inf)
+    # Bound temporary memory even for imported outlines with many vertices.
+    batch = max(1, 65536 // count)
+    for start in range(0, len(x), batch):
+        edges = slice(start, start + batch)
+        t = (boundaries - x[edges]) / dx[edges]
+        ta = np.maximum(0, np.minimum(t[:-1], t[1:]))
+        tb = np.minimum(1, np.maximum(t[:-1], t[1:]))
+        intersects = ta <= tb
+        ya = y[edges] + ta * dy[edges]
+        yb = y[edges] + tb * dy[edges]
+        lower = np.minimum(lower, np.where(intersects, np.minimum(ya, yb), np.inf).min(axis=1))
+        upper = np.maximum(upper, np.where(intersects, np.maximum(ya, yb), -np.inf).max(axis=1))
+    # Rounding at an exact grid boundary can create one empty trailing slab.
+    empty = ~np.isfinite(lower)
+    lower[empty], upper[empty] = 0., y1-y0
+    return lower, upper
+
+
+def _profile_drop(windows, roof_mean, lower, upper_mean, height, board_height, waste_weight):
+    """Find the best feasible horizontal offset for this orientation."""
+    lift = np.maximum((windows - lower).max(axis=1), 0.)
+    top = lift + height
+    feasible = top <= board_height
+    if not feasible.any():
+        return None
+    # Skyline area gained includes space trapped under ledges. Charging for
+    # this reduces gaps that a lowest-height-only choice would leave behind.
+    gain = (lift + upper_mean - roof_mean) * len(lower)
+    scores = np.where(feasible, top + waste_weight * gain, np.inf)
+    column = int(scores.argmin())
+    return scores[column], column, lift[column]
+
+
+def _fill_profile_gaps(layout, board, columns, items, profile, deadline):
+    """Move the highest parts into gaps below the skyline, preserving a full fit."""
+    x0, y0, x1, y1 = board.bounds
+    width, height = x1-x0, y1-y0
+    step = width / columns
+    placed = list(layout)
+    supports = []
+    tops = []
+    for key, _, v, x, y in placed:
+        if time.perf_counter() >= deadline:
+            return placed
+        wid = items[key].widget_id
+        _, (lower, upper, _) = profile(wid, v.angle_degrees, width)
+        col = round((x + v.bounds[0] - x0) / step)
+        lift = y + v.bounds[1] - y0
+        supports.append((col, lower + lift, upper + lift))
+        tops.append(y + v.bounds[3] - y0)
+    boundary = sorted(range(len(placed)), key=tops.__getitem__, reverse=True)
+    probes = np.linspace(0., max(tops), 12)[:, None]
+    for index in boundary[:min(48, max(6, len(placed)//6))]:
+        if time.perf_counter() >= deadline:
+            break
+        floors = np.zeros((len(probes), columns))
+        ceilings = np.full_like(floors, height)
+        # At each probe height, partition every fixed column interval into a
+        # blocker below or above. A shape fitting between both envelopes
+        # clears all blockers, including parts that straddle the probe.
+        for j, (col, lower, upper) in enumerate(supports):
+            if j == index:
+                continue
+            interval = slice(col, col+len(lower))
+            below = lower <= probes
+            np.maximum(floors[:, interval], upper, out=floors[:, interval], where=below)
+            np.minimum(ceilings[:, interval], lower, out=ceilings[:, interval], where=~below)
+        key, bi, incumbent, _, _ = placed[index]
+        wid = items[key].widget_id
+        best = tops[index]
+        angles = (v.angle_degrees for v in items[key].rotation_variants)
+        for angle in dict.fromkeys((incumbent.angle_degrees, *angles)):
+            if time.perf_counter() >= deadline:
+                break
+            variant, support = profile(wid, angle, width)
+            if support is None:
+                continue
+            lower, upper, _ = support
+            if len(lower) > columns:
+                continue
+            floor_windows = np.lib.stride_tricks.sliding_window_view(floors, len(lower), axis=1)
+            ceiling_windows = np.lib.stride_tricks.sliding_window_view(ceilings, len(lower), axis=1)
+            lifts = np.maximum(0., (floor_windows - lower).max(axis=-1))
+            fits = lifts <= (ceiling_windows - upper).min(axis=-1)
+            top = np.where(fits, lifts + variant.bounds[3] - variant.bounds[1], np.inf)
+            row, col = np.unravel_index(top.argmin(), top.shape)
+            if top[row, col] < best - 1e-8:
+                best = top[row, col]
+                lift = lifts[row, col]
+                placed[index] = (key, bi, variant, x0+col*step-variant.bounds[0], y0+lift-variant.bounds[1])
+                supports[index] = (col, lower + lift, upper + lift)
+    return placed
+
+
+def profile_layouts(boards, items, deadline, *, seed, partial_deadline=None):
+    """Drop vector outlines onto a skyline, keeping continuous vertical contact.
+
+    Each column reserves the complete outer support of the outline within that
+    slab. Ignoring holes in this pass is conservative. Other constructors can
+    exploit them. Refinement searches both sides of the locally winning angle.
+    """
+    stop_at = deadline if partial_deadline is None else min(partial_deadline, deadline)
+    if time.perf_counter() >= stop_at:
+        return
+    board_indices = [i for i, b in enumerate(boards) if b.polygon.equals(box(*b.bounds))]
+    if not board_indices:
+        return
+    columns = min(768, max(160, int(40 * math.sqrt(len(items)))))
+    sizes = {}
+    for bi in board_indices:
+        x0, y0, x1, y1 = boards[bi].bounds
+        sizes[bi] = (x1-x0, y1-y0, (x1-x0)/columns)
+    widgets = {i.widget_id: i for i in items.values()}
+    seeds = {wid: {v.angle_degrees: v for v in i.rotation_variants} for wid, i in widgets.items()}
+
+    @lru_cache(maxsize=8192)
+    def profile(widget_id, angle, width):
+        variant = seeds[widget_id].get(angle)
+        if variant is None:
+            variant = widgets[widget_id].variant_at(angle)
+        if variant.bounds[2]-variant.bounds[0] > width:
+            return variant, None
+        lower, upper = _column_profile(variant.polygon, width / columns)
+        return variant, (lower, upper, upper.mean())
+
+    rng = random.Random(seed)
+    best_order = None
+    best_rank = None
+    best_layout = None
+    improved_at = 0
+    for attempt in range(100):
+        roofs = {i: np.zeros(columns) for i in board_indices}
+        jitter = .35 if attempt else 0.
+        order = sorted(items, key=lambda k: items[k].area * (1 + jitter*rng.random()), reverse=True)
+        fit_weight = .25 + .25*(attempt % 4)
+        refine = attempt % 4 >= 2
+        if attempt % 3 == 2 and best_order is not None and len(order) >= 2:
+            order, fit_weight, refine = best_order
+            order = order.copy()
+            for _ in range(max(1, len(order)//32)):
+                first, second = rng.sample(range(len(order)), 2)
+                order[first], order[second] = order[second], order[first]
+        placed = []
+        for key in order:
+            if time.perf_counter() >= stop_at:
+                yield placed
+                return
+            item = items[key]
+            weight = fit_weight / math.sqrt(item.area)
+            window_cache = {}
+
+            def best_drop(angles, best):
+                for angle in angles:
+                    if time.perf_counter() >= stop_at:
+                        break
+                    for bi in board_indices:
+                        width, height, step = sizes[bi]
+                        variant, support = profile(item.widget_id, angle, width)
+                        a, b, c, d = variant.bounds
+                        if support is None or c-a > width or d-b > height:
+                            continue
+                        lower, upper, upper_mean = support
+                        count = len(lower)
+                        if count > columns:
+                            continue
+                        if (bi, count) not in window_cache:
+                            windows = np.lib.stride_tricks.sliding_window_view(roofs[bi], count)
+                            window_cache[bi, count] = (windows, windows.mean(axis=1))
+                        windows, roof_mean = window_cache[bi, count]
+                        drop = _profile_drop(windows, roof_mean, lower, upper_mean, d-b, height, weight*step)
+                        if drop is None:
+                            continue
+                        score, column, lift = drop
+                        if best is None or score < best[0]:
+                            best = (score, bi, column, lift, upper, variant)
+                return best
+
+            best = best_drop(seeds[item.widget_id], None)
+            if best is None:
+                continue
+            if item.free_rotation and refine:
+                for delta in (7.5, 3.75):
+                    angle = best[-1].angle_degrees
+                    best = best_drop(((angle-delta) % 360, (angle+delta) % 360), best)
+            _, bi, column, lift, upper, variant = best
+            roofs[bi][column:column+len(upper)] = lift + upper
+            x0, y0, _, _ = boards[bi].bounds
+            placed.append((key, bi, variant, x0+column*sizes[bi][2]-variant.bounds[0],
+                           y0+lift-variant.bounds[1]))
+        top_strip = max((sizes[bi][1] - roofs[bi].max()) * sizes[bi][0] for bi in board_indices)
+        rank = (round(sum(items[k].area for k, *_ in placed), 6), top_strip)
+        if best_rank is None or rank > best_rank:
+            best_order, best_rank = (order, fit_weight, refine), rank
+            best_layout = placed
+            improved_at = attempt
+        if len(placed) == len(items):
+            stop_at = deadline
+        yield placed
+        if len(board_indices) == 1 and len(best_layout) == len(items) and attempt - improved_at >= 6:
+            # After six unproductive complete restarts, compact the boundary.
+            # Partial layouts retain the remaining search budget for feasibility.
+            for _ in range(2):
+                if time.perf_counter() >= deadline:
+                    break
+                best_layout = _fill_profile_gaps(best_layout, boards[board_indices[0]], columns,
+                                                 items, profile, deadline)
+                yield best_layout
+            return
